@@ -178,7 +178,10 @@ func (s *openvpnSession) Start(ctx context.Context, config []byte, username, pas
 	s.client = client
 	s.mu.Unlock()
 
-	return client.Connect(ctx)
+	if err := client.Connect(ctx); err != nil {
+		return fmt.Errorf("%w\n%s", err, logTail(client))
+	}
+	return nil
 }
 
 func (s *openvpnSession) Stop(ctx context.Context) error {
@@ -198,4 +201,25 @@ func (s *openvpnSession) Status() string {
 		return string(openvpn.StatusDisconnected)
 	}
 	return string(s.client.Status())
+}
+
+// logTail collects the openvpn output buffered while a start attempt
+// failed, so the caller sees why.
+func logTail(c *openvpn.Client) string {
+	time.Sleep(300 * time.Millisecond)
+	var lines []string
+	for {
+		select {
+		case line, ok := <-c.LogsChan():
+			if !ok {
+				return strings.Join(lines, "\n")
+			}
+			lines = append(lines, line)
+			if len(lines) > 30 {
+				lines = lines[1:]
+			}
+		default:
+			return strings.Join(lines, "\n")
+		}
+	}
 }

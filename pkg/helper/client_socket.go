@@ -27,7 +27,9 @@ func NewUnixClient(socketPath string) Client {
 			return dialer.DialContext(ctx, "unix", socketPath)
 		},
 	}
-	return &unixClient{http: &http.Client{Transport: transport, Timeout: 35 * time.Second}}
+	// the openvpn start handler can hold the request for its whole
+	// connect window plus the stop fallbacks: stay above that
+	return &unixClient{http: &http.Client{Transport: transport, Timeout: 60 * time.Second}}
 }
 
 func (c *unixClient) Start(ctx context.Context, req StartRequest) error {
