@@ -31,7 +31,10 @@ jobs:
           echo "$(brew --prefix)/sbin" >> "$GITHUB_PATH"
       - name: build
         run: make build-darwin
-      - name: live tunnel test (helper socket + pf)
+      - name: install and start the helper service
+        run: |
+          sudo env PATH="$PATH" "./bin/darwin-$(go env GOARCH)/bitmask-root" service install
+      - name: live tunnel test (helper daemon + pf)
         env:
           TUNNEL_MANAGER_LIVE: "1"
         run: go test -count=1 -v ./test/live/...

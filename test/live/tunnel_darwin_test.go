@@ -3,14 +3,11 @@
 package live
 
 import (
-	"bytes"
 	"context"
 	"net/netip"
 	"os"
 	"os/exec"
-	"path/filepath"
 	"regexp"
-	"strconv"
 
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
@@ -42,39 +39,27 @@ var _ = Describe("TunnelManager against the live gateway", Ordered, func() {
 		liveConfig = string(config)
 	})
 
-	It("runs the tunnel through the helper socket", func() {
+	It("runs the tunnel through the helper daemon", func() {
 		ctx := context.Background()
 		hostIP := egressIP()
 		Expect(hostIP).NotTo(BeEmpty(), "need direct internet access to run the live spec")
 		utunsBefore := utunCount()
 
-		// the privileged helper, sudo'd with our PATH so it finds
-		// openvpn; the socket is chowned to this user so the peer
-		// credential check passes
-		socketPath := filepath.Join(GinkgoT().TempDir(), "helper.sock")
-		serve := exec.Command("sudo", "-n", "env",
-			"PATH="+os.Getenv("PATH"),
-			bitmaskRoot, "serve", "--socket", socketPath,
-			"--socket-uid", strconv.Itoa(os.Getuid()))
-		var serveOut bytes.Buffer
-		serve.Stdout = &serveOut
-		serve.Stderr = &serveOut
-		Expect(serve.Start()).To(Succeed())
-		DeferCleanup(func() {
-			// hard teardown: whatever failed, restore the host
-			_ = exec.Command("sudo", "-n", "pfctl", "-a", pfAnchor, "-F", "all").Run()
-			_ = exec.Command("sudo", "-n", "kill", strconv.Itoa(serve.Process.Pid)).Run()
-			_, _ = serve.Process.Wait()
-			if serveOut.Len() > 0 {
-				GinkgoT().Logf("helper output:\n%s", serveOut.String())
-			}
-		})
+		// the launchd daemon is installed by CI; make sure it runs
+		_ = exec.Command("sudo", "-n", "env",
+			"PATH="+os.Getenv("PATH"), bitmaskRoot, "service", "start").Run()
 		Eventually(func() error {
-			_, err := os.Stat(socketPath)
+			_, err := os.Stat(helper.DefaultSocketPath)
 			return err
-		}, "10s", "200ms").Should(Succeed())
+		}, "15s", "500ms").Should(Succeed())
 
-		client := helper.NewUnixClient(socketPath)
+		client := helper.NewUnixClient(helper.DefaultSocketPath)
+		DeferCleanup(func() {
+			// whatever failed: stop the tunnel and restore pf
+			_ = client.OpenVPNStop(context.Background())
+			_ = client.Stop(context.Background())
+			_ = exec.Command("sudo", "-n", "pfctl", "-a", pfAnchor, "-F", "all").Run()
+		})
 
 		// the pf policy comes up for the gateway and the VPN DNS
 		Expect(client.Start(ctx, helper.StartRequest{
