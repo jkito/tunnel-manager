@@ -23,19 +23,42 @@ func TestServiceRequest(t *testing.T) {
 	}
 }
 
-func TestServiceResponse(t *testing.T) {
-	pid, err := serviceResponse(encodeUTF16("0\r\n"), encodeUTF16("4242\n"))
-	if err != nil || pid != 4242 {
-		t.Errorf("serviceResponse ok-case = (%d, %v), want (4242, nil)", pid, err)
+func TestServiceReply(t *testing.T) {
+	if !serviceOK(encodeUTF16("0\r\n")) {
+		t.Error("expected status 0 to be ok")
+	}
+	if serviceOK(encodeUTF16("0x00000543\n")) {
+		t.Error("expected error status to not be ok")
 	}
 
-	if _, err := serviceResponse(encodeUTF16("1\n"), encodeUTF16("4242\n")); err == nil {
-		t.Error("expected error for nonzero status")
+	pid, err := servicePid(encodeUTF16("4242\n"))
+	if err != nil || pid != 4242 {
+		t.Errorf("servicePid ok-case = (%d, %v), want (4242, nil)", pid, err)
 	}
-	if _, err := serviceResponse(encodeUTF16("0\n"), encodeUTF16("nope\n")); err == nil {
+	if _, err := servicePid(encodeUTF16("nope\n")); err == nil {
 		t.Error("expected error for invalid pid")
 	}
-	if _, err := serviceResponse(encodeUTF16("0\n"), encodeUTF16("0\n")); err == nil {
+	if _, err := servicePid(encodeUTF16("0\n")); err == nil {
 		t.Error("expected error for zero pid")
+	}
+}
+
+func TestServiceError(t *testing.T) {
+	err := serviceError(
+		encodeUTF16("0x00000543\n"),
+		encodeUTF16("OpenThreadToken\n"),
+		encodeUTF16("An attempt was made to reference a token that does not exist.\n"),
+	)
+	msg := err.Error()
+	for _, want := range []string{"0x00000543", "OpenThreadToken", "token that does not exist"} {
+		if !strings.Contains(msg, want) {
+			t.Errorf("error %q missing %q", msg, want)
+		}
+	}
+
+	// missing diagnostic lines must not break the formatting
+	err = serviceError(encodeUTF16("0x00000543\n"), nil, nil)
+	if !strings.Contains(err.Error(), "0x00000543") {
+		t.Errorf("error %q missing the code", err)
 	}
 }

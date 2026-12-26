@@ -33,15 +33,24 @@ func decodeUTF16(b []byte) string {
 	return strings.TrimRight(string(utf16.Decode(u16)), "\x00")
 }
 
-// serviceResponse parses the two response lines: the first must be
-// "0" (success), the second is the pid of the started process.
-func serviceResponse(status, pidLine []byte) (int, error) {
-	if s := strings.TrimSpace(decodeUTF16(status)); s != "0" {
-		return 0, fmt.Errorf("openvpn: interactive service reported %q", s)
-	}
-	pid, err := strconv.Atoi(strings.TrimSpace(decodeUTF16(pidLine)))
+// serviceOK reports whether the first reply line announces success.
+func serviceOK(status []byte) bool {
+	return strings.TrimSpace(decodeUTF16(status)) == "0"
+}
+
+// servicePid parses the pid line of a successful reply.
+func servicePid(line []byte) (int, error) {
+	pid, err := strconv.Atoi(strings.TrimSpace(decodeUTF16(line)))
 	if err != nil || pid <= 0 {
 		return 0, fmt.Errorf("openvpn: interactive service returned invalid pid")
 	}
 	return pid, nil
+}
+
+// serviceError formats the failure reply: the error code, the failing
+// call and the system message, one per line.
+func serviceError(status, call, message []byte) error {
+	return fmt.Errorf("openvpn: interactive service %s: %s (%s)",
+		strings.TrimSpace(decodeUTF16(call)), strings.TrimSpace(decodeUTF16(message)),
+		strings.TrimSpace(decodeUTF16(status)))
 }

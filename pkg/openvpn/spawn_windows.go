@@ -12,6 +12,7 @@ import (
 	"strings"
 
 	"github.com/Microsoft/go-winio"
+	"golang.org/x/sys/windows"
 )
 
 // interactiveServicePipe is the named pipe exposed by the official
@@ -30,7 +31,12 @@ type process struct {
 // given arguments. The service streams openvpn's output back over the
 // same pipe.
 func startProcess(ctx context.Context, args []string) (*process, error) {
-	conn, err := winio.DialPipeContext(ctx, interactiveServicePipe)
+	// the service impersonates the pipe client to identify and
+	// authorize it: go-winio's DialPipe* default is an anonymous
+	// impersonation level, which the service rejects with
+	// ERROR_NO_TOKEN (0x543)
+	conn, err := winio.DialPipeAccessImpLevel(ctx, interactiveServicePipe,
+		windows.GENERIC_READ|windows.GENERIC_WRITE, winio.PipeImpLevelImpersonation)
 	if err != nil {
 		return nil, fmt.Errorf("openvpn: dialing interactive service: %w", err)
 	}
@@ -56,13 +62,21 @@ func startProcess(ctx context.Context, args []string) (*process, error) {
 		conn.Close()
 		return nil, fmt.Errorf("openvpn: reading interactive service response: %w", err)
 	}
+	if !serviceOK([]byte(status)) {
+		// the failure reply carries the failing call and the system
+		// message on the next lines
+		call, _ := rw.ReadString('\n')
+		message, _ := rw.ReadString('\n')
+		conn.Close()
+		return nil, serviceError([]byte(status), []byte(call), []byte(message))
+	}
 	pidLine, err := rw.ReadString('\n')
 	if err != nil {
 		conn.Close()
 		return nil, fmt.Errorf("openvpn: reading interactive service response: %w", err)
 	}
 
-	pid, err := serviceResponse([]byte(status), []byte(pidLine))
+	pid, err := servicePid([]byte(pidLine))
 	if err != nil {
 		conn.Close()
 		return nil, err
