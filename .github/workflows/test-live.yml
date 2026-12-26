@@ -1,0 +1,75 @@
+name: test-live
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  linux:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - name: ensure podman
+        run: command -v podman || (sudo apt-get update -q && sudo apt-get install -y podman)
+      - name: live tunnel test (pkexec inside a container)
+        run: make test-live-container
+
+  macos:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - name: install openvpn
+        run: |
+          brew install openvpn
+          echo "$(brew --prefix)/sbin" >> "$GITHUB_PATH"
+      - name: build
+        run: make build-darwin
+      - name: live tunnel test (helper socket + pf)
+        env:
+          TUNNEL_MANAGER_LIVE: "1"
+        run: go test -count=1 -v ./test/live/...
+
+  windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - name: install openvpn with the interactive service
+        shell: pwsh
+        run: |
+          $msi = 'OpenVPN-2.7.10-I001-amd64.msi'
+          Invoke-WebRequest -Uri "https://swupdate.openvpn.net/community/releases/$msi" -OutFile $msi
+          Start-Process msiexec -ArgumentList "/i","$PWD\$msi","ADDLOCAL=ALL","/qn","/norestart" -Wait
+      - name: allow the interactive service for this user
+        shell: pwsh
+        run: net localgroup "OpenVPN Administrators" $env:USERNAME /add
+      - name: start the interactive service
+        shell: pwsh
+        run: |
+          if ((Get-Service OpenVPNServiceInteractive).Status -ne 'Running') {
+            Start-Service OpenVPNServiceInteractive
+          }
+      - name: build
+        shell: pwsh
+        run: |
+          go build -o bin/windows-amd64/bitmask-root.exe ./cmd/bitmask-root
+          go build -o bin/windows-amd64/tunnel-manager.exe ./cmd/tunnel-manager
+      - name: install and start the helper service
+        shell: pwsh
+        run: |
+          .\bin\windows-amd64\bitmask-root.exe service install
+          .\bin\windows-amd64\bitmask-root.exe service start
+      - name: live tunnel test (helper service + interactive service)
+        shell: pwsh
+        env:
+          TUNNEL_MANAGER_LIVE: "1"
+        run: go test -count=1 -v ./test/live/...
