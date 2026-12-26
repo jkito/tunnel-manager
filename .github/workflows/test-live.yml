@@ -49,9 +49,21 @@ jobs:
           $msi = 'OpenVPN-2.7.10-I001-amd64.msi'
           Invoke-WebRequest -Uri "https://swupdate.openvpn.net/community/releases/$msi" -OutFile $msi
           Start-Process msiexec -ArgumentList "/i","$PWD\$msi","ADDLOCAL=ALL","/qn","/norestart" -Wait
+      - name: create the OpenVPN Administrators group
+        shell: pwsh
+        run: |
+          try {
+            New-LocalGroup -Name 'OpenVPN Administrators' -Description 'Group to allow use of openvpn' -ErrorAction Stop
+          } catch [Microsoft.PowerShell.Commands.GroupExistsException] {
+            Write-Output 'group already exists'
+          }
       - name: allow the interactive service for this user
         shell: pwsh
-        run: net localgroup "OpenVPN Administrators" $env:USERNAME /add
+        run: |
+          Add-LocalGroupMember -Group 'OpenVPN Administrators' -Member $env:USERNAME -ErrorAction SilentlyContinue
+          $members = (Get-LocalGroupMember -Group 'OpenVPN Administrators').Name -join ', '
+          Write-Output "group members: $members"
+          if ($members -notmatch [regex]::Escape($env:USERNAME)) { exit 1 }
       - name: start the interactive service
         shell: pwsh
         run: |
